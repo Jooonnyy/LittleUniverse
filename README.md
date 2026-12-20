@@ -30,7 +30,16 @@ ESP32-S3 全息棱镜桌面物件。240×240 ST7789 屏幕，像素风 UI，九�
 - 库：Adafruit_GFX、Adafruit_ST7789
 - 全帧缓冲 `GFXcanvas16`，目标 30 FPS
 
-## 操作（主页 V1）
+## Arduino 设置（ESP32-S3-LCD-1.54）
+
+- Board: ESP32S3 Dev Module
+- Flash Size: 16MB (128Mb)
+- PSRAM: OPI PSRAM
+- Partition Scheme: 任意（工程内 partitions.csv 覆盖）
+- Upload Speed: 921600
+- Erase All Flash Before Sketch Upload: Disabled
+
+## 操作（主页）
 
 - `+` 短按：下一个场景
 - `-` 短按：上一个场景
@@ -44,9 +53,14 @@ buttons.h         按键状态与短按/长按检测（自定义类型放头文�
                   避免 Arduino 自动原型生成时类型未定义）
 README.md         本文件
 docs/
+  index.html      手机网页控制台（Web Bluetooth，GitHub Pages 托管）
+  BLE-PROTOCOL.md 蓝牙传图协议
   PIXEL-DREAM.md  设计系统与九大场景规划
   ROADMAP.md      分阶段路线图与进度
-mascot_bitmap.h   吉祥物位图（用户提供的黑底抠图转 RGB565 + 透明掩码）
+mascot_bitmap.h   内置吉祥物位图（用户提供的黑底抠图转 RGB565 + 透明掩码）
+mascot_store.h    吉祥物持久化（LittleFS 保存/加载/恢复默认）
+ble_image.h       BLE 传图与远程控制（协议见 docs/BLE-PROTOCOL.md）
+partitions.csv    16MB 分区表（3MB APP×2 + 9.9MB LittleFS，IDE 自动识别）
 tools/
   make_mascot_bitmap.py  抠图转位图脚本
 assets/

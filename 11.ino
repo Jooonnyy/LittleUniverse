@@ -5,9 +5,10 @@
 #include <math.h>
 #include "buttons.h"
 #include "mascot_bitmap.h"
+#include "ble_image.h"
 
 // Little Universe - Pixel Dream
-// Homepage V1.0
+// Homepage V1.1 + BLE image transfer
 // ESP32-S3 + ST7789 240x240 + prism projection
 //
 // Controls:
@@ -15,8 +16,8 @@
 //   KEY_MINUS (GPIO0) short press: previous scene
 //   KEY_PLUS long press (>0.8s): toggle prism mirror mode
 //
-// All artwork is drawn programmatically in pixel style.
-// No image assets are used.
+// Mascot bitmap can be replaced from the phone over BLE and is
+// saved in LittleFS; see docs/BLE-PROTOCOL.md.
 
 // ==============================
 // Hardware (same as Christmas V1.0)
@@ -240,27 +241,35 @@ void drawMascot(int cx, int cy) {
     }
 
     // Bitmap with transparency mask, written straight into the
-    // frame buffer for speed.
+    // frame buffer for speed. Uses the BLE-saved custom mascot
+    // when present, otherwise the built-in bitmap.
     uint16_t *buffer = canvas.getBuffer();
-    int x0 = cx - MASCOT_W / 2;
-    int y0 = cy - MASCOT_H / 2 + bob;
+    int imgW = customMascotActive ? customMascotW : MASCOT_W;
+    int imgH = customMascotActive ? customMascotH : MASCOT_H;
+    const uint8_t *customMask = customMascotActive
+        ? customMascotData + (size_t)imgW * imgH * 2 : nullptr;
+    int x0 = cx - imgW / 2;
+    int y0 = cy - imgH / 2 + bob;
 
-    for (int y = 0; y < MASCOT_H; y++) {
+    for (int y = 0; y < imgH; y++) {
         int screenY = y0 + y;
         if (screenY < 0 || screenY >= H) continue;
-        for (int x = 0; x < MASCOT_W; x++) {
-            int idx = y * MASCOT_W + x;
-            uint8_t maskByte = pgm_read_byte(&mascotMask[idx >> 3]);
+        for (int x = 0; x < imgW; x++) {
+            int idx = y * imgW + x;
+            uint8_t maskByte = customMascotActive
+                ? customMask[idx >> 3]
+                : pgm_read_byte(&mascotMask[idx >> 3]);
             if (!(maskByte & (1 << (7 - (idx & 7))))) continue;
             int screenX = x0 + x;
             if (screenX < 0 || screenX >= W) continue;
-            buffer[screenY * W + screenX] =
-                pgm_read_word(&mascotBitmap[idx]);
+            buffer[screenY * W + screenX] = customMascotActive
+                ? ((const uint16_t *)customMascotData)[idx]
+                : pgm_read_word(&mascotBitmap[idx]);
         }
     }
 
     // Soft glow base in the selected scene colour
-    int baseY = y0 + MASCOT_H + 3;
+    int baseY = y0 + imgH + 3;
     canvas.drawFastHLine(cx - 34, baseY, 68, dimColor(r, g, b, 0.28f));
     canvas.drawFastHLine(cx - 24, baseY + 2, 48, dimColor(r, g, b, 0.16f));
 }
@@ -502,11 +511,17 @@ void setup() {
     randomSeed(micros());
     initParticles();
 
-    Serial.println("Little Universe - Pixel Dream Homepage V1.0");
+    if (mascotStoreBegin()) {
+        mascotLoad();  // custom mascot if one was saved over BLE
+    }
+    bleImageBegin();
+
+    Serial.println("Little Universe - Pixel Dream Homepage V1.1");
 }
 
 void loop() {
     updateButtons();
+    bleImageLoop();
 
     unsigned long now = millis();
     if (now - lastFrame < 33) return;

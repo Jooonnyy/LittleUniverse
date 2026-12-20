@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Little Universe — Pixel Dream 控制台</title>
+<style>
+  :root {
+    --bg: #080b12; --panel: #111827; --mint: #67f0b0; --blue: #73bfff;
+    --gold: #ffd58a; --pink: #ff91b8; --purple: #a98bff; --text: #ebf4ff;
+    --muted: #96aac8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px 16px 40px; background: var(--bg); color: var(--text);
+    font-family: "Courier New", monospace; image-rendering: pixelated;
+  }
+  h1 { font-size: 20px; letter-spacing: 2px; margin: 0 0 4px; }
+  h1 .sub { color: var(--purple); font-size: 13px; display: block; margin-top: 4px; }
+  section {
+    background: var(--panel); border: 2px solid #26314d; padding: 16px;
+    margin: 16px 0; box-shadow: 4px 4px 0 #000;
+  }
+  h2 { font-size: 15px; margin: 0 0 12px; color: var(--gold); letter-spacing: 1px; }
+  button {
+    font-family: inherit; font-size: 14px; padding: 10px 14px; cursor: pointer;
+    background: #0d1320; color: var(--text); border: 2px solid var(--mint);
+    box-shadow: 3px 3px 0 #000;
+  }
+  button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #000; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.pink { border-color: var(--pink); }
+  button.blue { border-color: var(--blue); }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  #status { color: var(--muted); font-size: 13px; }
+  #status.ok { color: var(--mint); }
+  .scenes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .scenes button { padding: 12px 4px; font-size: 13px; }
+  .scenes button.active { background: var(--mint); color: #080b12; font-weight: bold; }
+  #preview {
+    width: 150px; height: 192px; background: #000; border: 2px solid #26314d;
+    image-rendering: pixelated; display: block;
+  }
+  progress { width: 100%; height: 18px; appearance: none; }
+  progress::-webkit-progress-bar { background: #0d1320; border: 2px solid #26314d; }
+  progress::-webkit-progress-value { background: var(--mint); }
+  #log { font-size: 12px; color: var(--muted); white-space: pre-wrap; margin-top: 10px; }
+  input[type=file] { font-family: inherit; color: var(--text); max-width: 100%; }
+</style>
+</head>
+<body>
+<h1>LITTLE UNIVERSE<span class="sub">PIXEL DREAM 控制台</span></h1>
+
+<section>
+  <h2>蓝牙连接</h2>
+  <div class="row">
+    <button id="connectBtn">连接设备</button>
+    <span id="status">未连接（需要安卓 Chrome）</span>
+  </div>
+</section>
+
+<section>
+  <h2>场景</h2>
+  <div class="scenes" id="sceneGrid"></div>
+  <div class="row" style="margin-top:12px">
+    <button id="mirrorBtn" class="blue" disabled>切换棱镜镜像</button>
+  </div>
+</section>
+
+<section>
+  <h2>更换吉祥物</h2>
+  <p style="color:var(--muted);font-size:13px;margin-top:0">
+    选一张图（黑底抠图效果最好，黑色会变透明），自动裁剪成 100×128 发送并保存到设备，重启还在。
+  </p>
+  <div class="row">
+    <canvas id="preview" width="100" height="128"></canvas>
+    <div>
+      <input type="file" id="fileInput" accept="image/*">
+      <div class="row" style="margin-top:12px">
+        <button id="sendBtn" disabled>发送到设备</button>
+        <button id="restoreBtn" class="pink" disabled>恢复默认奶蛙</button>
+      </div>
+    </div>
+  </div>
+  <progress id="progress" value="0" max="100" style="margin-top:14px"></progress>
+  <div id="log"></div>
+</section>
+
+<script>
+"use strict";
+const SERVICE_UUID = "8227e4a5-8f9f-4a8c-8a57-f2dfc503b54c";
+const CMD_UUID     = "5b7d7dce-1c3f-4e06-a460-85885a787c3b";
+const DATA_UUID    = "05196c20-14f3-4202-a9bc-bce5caa83d2c";
+const STATUS_UUID  = "02ae1cae-ff42-454d-951a-02fdf52e442b";
+const IMG_W = 100, IMG_H = 128, CHUNK = 240;
+const SCENES = ["AI精灵","星空","圣诞","海洋","音乐","相册","宠物","时钟","纪念日"];
+
+let cmdChar = null, dataChar = null, statusChar = null;
+let payload = null;
+let okWaiter = null;
+
+const $ = id => document.getElementById(id);
+const log = msg => { $("log").textContent += msg + "\n"; };
+
+const sceneGrid = $("sceneGrid");
+SCENES.forEach((name, i) => {
+  const b = document.createElement("button");
+  b.textContent = name;
+  b.disabled = true;
+  b.onclick = async () => {
+    await cmdChar.writeValueWithResponse(new Uint8Array([0x43, i])); // 'C'
+  };
+  sceneGrid.appendChild(b);
+});
+
+function setConnected(on) {
+  $("status").textContent = on ? "已连接 LittleUniverse" : "未连接";
+  $("status").className = on ? "ok" : "";
+  $("connectBtn").disabled = on;
+  $("mirrorBtn").disabled = !on;
+  $("restoreBtn").disabled = !on;
+  $("sendBtn").disabled = !(on && payload);
+  [...sceneGrid.children].forEach(b => b.disabled = !on);
+}
+
+$("connectBtn").onclick = async () => {
+  try {
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [{ name: "LittleUniverse" }],
+      optionalServices: [SERVICE_UUID]
+    });
+    device.addEventListener("gattserverdisconnected", () => {
+      setConnected(false);
+      log("蓝牙已断开");
+    });
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE_UUID);
+    cmdChar = await service.getCharacteristic(CMD_UUID);
+    dataChar = await service.getCharacteristic(DATA_UUID);
+    statusChar = await service.getCharacteristic(STATUS_UUID);
+    await statusChar.startNotifications();
+    statusChar.addEventListener("characteristicvaluechanged", onStatus);
+    setConnected(true);
+    log("连接成功");
+  } catch (e) {
+    log("连接失败: " + e.message);
+  }
+};
+
+function onStatus(event) {
+  const v = new Uint8Array(event.target.value.buffer);
+  const kind = String.fromCharCode(v[0]);
+  if (kind === "P") {
+    $("progress").value = v[1];
+  } else if (kind === "O") {
+    log("设备确认完成");
+    if (okWaiter) { okWaiter.resolve(); okWaiter = null; }
+  } else if (kind === "X") {
+    log("设备报错，错误码 " + v[1]);
+    if (okWaiter) { okWaiter.reject(new Error("device error " + v[1])); okWaiter = null; }
+  } else if (kind === "I") {
+    [...sceneGrid.children].forEach((b, i) =>
+      b.classList.toggle("active", i === v[1]));
+    log(`当前场景 ${SCENES[v[1]] || v[1]}，镜像 ${v[2] ? "开" : "关"}，自定义吉祥物 ${v[3] ? "是" : "否"}`);
+  }
+}
+
+$("mirrorBtn").onclick = async () => {
+  await cmdChar.writeValueWithResponse(new Uint8Array([0x4d])); // 'M'
+};
+
+$("restoreBtn").onclick = async () => {
+  await cmdChar.writeValueWithResponse(new Uint8Array([0x52])); // 'R'
+  log("已请求恢复默认奶蛙");
+};
+
+// ---- image conversion: cover-crop to 100x128, RGB565 + mask ----
+$("fileInput").onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const bitmap = await createImageBitmap(file);
+  const canvas = $("preview");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, IMG_W, IMG_H);
+  const scale = Math.max(IMG_W / bitmap.width, IMG_H / bitmap.height);
+  const dw = bitmap.width * scale, dh = bitmap.height * scale;
+  ctx.drawImage(bitmap, (IMG_W - dw) / 2, (IMG_H - dh) / 2, dw, dh);
+
+  const rgba = ctx.getImageData(0, 0, IMG_W, IMG_H).data;
+  const pixels = new Uint8Array(IMG_W * IMG_H * 2);
+  const mask = new Uint8Array(Math.ceil(IMG_W * IMG_H / 8));
+  for (let i = 0; i < IMG_W * IMG_H; i++) {
+    const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+    const v = ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3);
+    pixels[i * 2] = v & 0xff;
+    pixels[i * 2 + 1] = v >> 8;
+    if (r + g + b > 30) mask[i >> 3] |= 1 << (7 - (i & 7));
+  }
+  payload = new Uint8Array(pixels.length + mask.length);
+  payload.set(pixels, 0);
+  payload.set(mask, pixels.length);
+  $("sendBtn").disabled = !cmdChar;
+  log(`图片已准备：${payload.length} 字节`);
+};
+
+const CRC_TABLE = (() => {
+  const table = new Int32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let crc = -1;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = (crc >>> 8) ^ CRC_TABLE[(crc ^ bytes[i]) & 0xff];
+  }
+  return (crc ^ -1) >>> 0;
+}
+
+$("sendBtn").onclick = async () => {
+  if (!payload || !cmdChar) return;
+  $("sendBtn").disabled = true;
+  $("progress").value = 0;
+  try {
+    const begin = new DataView(new ArrayBuffer(14));
+    begin.setUint8(0, 0x42);          // 'B'
+    begin.setUint8(1, 0);             // slot 0 = mascot
+    begin.setUint16(2, IMG_W, true);
+    begin.setUint16(4, IMG_H, true);
+    begin.setUint32(6, payload.length, true);
+    begin.setUint32(10, crc32(payload), true);
+    await cmdChar.writeValueWithResponse(begin.buffer);
+    log("开始发送…");
+
+    let seq = 0;
+    for (let off = 0; off < payload.length; off += CHUNK, seq++) {
+      const chunk = payload.subarray(off, Math.min(off + CHUNK, payload.length));
+      const packet = new Uint8Array(2 + chunk.length);
+      packet[0] = seq & 0xff;
+      packet[1] = seq >> 8;
+      packet.set(chunk, 2);
+      await dataChar.writeValueWithResponse(packet);
+    }
+
+    const done = new Promise((resolve, reject) => {
+      okWaiter = { resolve, reject };
+      setTimeout(() => reject(new Error("等待设备确认超时")), 10000);
+    });
+    await cmdChar.writeValueWithResponse(new Uint8Array([0x45])); // 'E'
+    await done;
+    $("progress").value = 100;
+    log("发送并保存成功，重启设备也还在");
+  } catch (e) {
+    log("发送失败: " + e.message);
+  } finally {
+    $("sendBtn").disabled = false;
+  }
+};
+</script>
+</body>
+</html>
