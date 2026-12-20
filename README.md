@@ -46,6 +46,9 @@ README.md         本文件
 docs/
   PIXEL-DREAM.md  设计系统与九大场景规划
   ROADMAP.md      分阶段路线图与进度
+mascot_bitmap.h   吉祥物位图（用户提供的黑底抠图转 RGB565 + 透明掩码）
+tools/
+  make_mascot_bitmap.py  抠图转位图脚本
 assets/
   README.md       素材管理规则（素材不自创，逐项商量后加入）
 ```

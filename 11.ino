@@ -4,6 +4,7 @@
 #include <Adafruit_ST7789.h>
 #include <math.h>
 #include "buttons.h"
+#include "mascot_bitmap.h"
 
 // Little Universe - Pixel Dream
 // Homepage V1.0
@@ -208,26 +209,14 @@ void drawBackground() {
 }
 
 // ==============================
-// Mascot: pixel milk-frog in a Christmas cloak
-// Programmatic pixel interpretation of the user's reference image.
-// No image asset is embedded.
+// Mascot: user-provided cut-out bitmap (mascot_bitmap.h)
+// Black background pixels are transparent via the mask, so the
+// star field and orbit particles show through on the prism.
 // ==============================
-
-// Filled ellipse drawn in 2px rows for a stepped pixel edge.
-void drawPixelEllipse(int cx, int cy, int rx, int ry, uint16_t color) {
-    for (int dy = -ry; dy <= ry; dy += 2) {
-        float t = 1.0f - (float)(dy * dy) / (float)(ry * ry);
-        if (t < 0) t = 0;
-        int half = (int)roundf(rx * sqrtf(t));
-        if (half < 1) half = 1;
-        canvas.fillRect(cx - half, cy + dy, half * 2, 2, color);
-    }
-}
 
 void drawMascot(int cx, int cy) {
     // Breathing bob
     int bob = (int)roundf(sinf(animTime * 1.8f) * 2.0f);
-    cy += bob;
 
     int r, g, b;
     sceneColor(selectedScene, r, g, b);
@@ -236,8 +225,8 @@ void drawMascot(int cx, int cy) {
     for (int i = 0; i < ORBIT_COUNT; i++) {
         OrbitParticle &p = orbit[i];
         float a = p.angle + animTime * p.speed;
-        int x = cx + (int)(cosf(a) * (p.radius + 14));
-        int y = cy + (int)(sinf(a) * (p.radius + 14) * 0.46f);
+        int x = cx + (int)(cosf(a) * (p.radius + 16));
+        int y = cy + (int)(sinf(a) * (p.radius + 16) * 0.52f);
         float twinkle = 0.5f + 0.5f * sinf(animTime * 3 + p.phase);
         uint16_t color;
         switch (p.type) {
@@ -250,103 +239,30 @@ void drawMascot(int cx, int cy) {
         if (twinkle > 0.92f) drawSparkle(x, y, 1, color);
     }
 
-    // Mascot palette
-    uint16_t skin      = rgb(255, 216, 84);    // warm yellow
-    uint16_t skinShade = rgb(240, 190, 60);
-    uint16_t red       = rgb(214, 40, 48);     // cloak red
-    uint16_t redDark   = rgb(168, 26, 38);
-    uint16_t redLight  = rgb(238, 72, 76);
-    uint16_t fur       = rgb(250, 246, 238);   // white trim
-    uint16_t furShade  = rgb(216, 208, 196);
-    uint16_t ink       = rgb(24, 20, 18);
+    // Bitmap with transparency mask, written straight into the
+    // frame buffer for speed.
+    uint16_t *buffer = canvas.getBuffer();
+    int x0 = cx - MASCOT_W / 2;
+    int y0 = cy - MASCOT_H / 2 + bob;
 
-    // Feet
-    drawPixelEllipse(cx - 20, cy + 58, 13, 6, skin);
-    drawPixelEllipse(cx + 20, cy + 58, 13, 6, skin);
-    px(cx - 29, cy + 62, 18, 2, skinShade);
-    px(cx + 11, cy + 62, 18, 2, skinShade);
-
-    // Arms peeking out from under the cape
-    int wave = (int)roundf(sinf(animTime * 2.2f) * 2.0f);
-    // Body under the cape
-    drawPixelEllipse(cx, cy + 40, 32, 19, skin);
-
-    // Cape: red trapezoid with stepped pixel edges
-    for (int i = 0; i < 16; i++) {
-        int y = cy + 16 + i * 2;
-        int half = 32 + (i * 2) / 3;
-        canvas.fillRect(cx - half, y, half * 2, 2, i < 3 ? redLight : red);
-    }
-    // Cape centre opening
-    for (int i = 0; i < 12; i++) {
-        int y = cy + 22 + i * 2;
-        int half = 2 + i;
-        canvas.fillRect(cx - half, y, half * 2, 2, skin);
-    }
-    // White fur trim along the cape hem (stepped V)
-    for (int i = 0; i < 22; i++) {
-        int x = cx - 44 + i * 4;
-        int y = cy + 43 - abs(i - 11);
-        canvas.fillRect(x, y, 5, 5, fur);
-        canvas.fillRect(x, y + 5, 5, 2, furShade);
-    }
-    // Arms over the cape edges
-    drawPixelEllipse(cx - 45, cy + 36 - wave, 8, 12, skin);
-    drawPixelEllipse(cx + 45, cy + 36 + wave, 8, 12, skin);
-
-    // Pompom at the collar, drawn over the trim
-    drawPixelEllipse(cx, cy + 30, 9, 9, fur);
-    drawPixelEllipse(cx - 3, cy + 26, 4, 4, COL_WHITE());
-
-    // Hood: red outer, white fur ring, yellow face
-    drawPixelEllipse(cx, cy - 16, 48, 42, red);
-    drawPixelEllipse(cx, cy - 14, 42, 37, fur);
-    drawPixelEllipse(cx, cy - 12, 36, 32, skin);
-    // Bow on the upper right of the hood
-    int bx = cx + 40;
-    int by = cy - 46;
-    drawPixelEllipse(bx - 11, by, 12, 9, furShade);
-    drawPixelEllipse(bx + 11, by + 2, 12, 9, furShade);
-    drawPixelEllipse(bx - 11, by, 11, 8, red);
-    drawPixelEllipse(bx + 11, by + 2, 11, 8, redDark);
-    drawPixelEllipse(bx - 11, by - 3, 7, 4, redLight);
-    px(bx - 5, by - 6, 10, 13, red);
-    px(bx - 5, by - 6, 4, 13, redLight);
-
-    // Eyes: big, round, glossy; blink every ~3.4 s
-    float blinkCycle = fmodf(animTime, 3.4f);
-    bool blinking = blinkCycle > 3.26f;
-    int eyeY = cy - 16;
-    if (blinking) {
-        px(cx - 26, eyeY, 16, 3, ink);
-        px(cx + 10, eyeY, 16, 3, ink);
-    } else {
-        // Pale eye rim, black pupil, white highlight
-        drawPixelEllipse(cx - 18, eyeY, 11, 13, rgb(238, 240, 200));
-        drawPixelEllipse(cx + 18, eyeY, 11, 13, rgb(238, 240, 200));
-        drawPixelEllipse(cx - 18, eyeY + 2, 8, 10, ink);
-        drawPixelEllipse(cx + 18, eyeY + 2, 8, 10, ink);
-        px(cx - 21, eyeY - 4, 4, 4, COL_WHITE());
-        px(cx + 15, eyeY - 4, 4, 4, COL_WHITE());
-        canvas.drawPixel(cx - 14, eyeY + 6, COL_WHITE());
-        canvas.drawPixel(cx + 22, eyeY + 6, COL_WHITE());
-    }
-
-    // Cheeks
-    uint16_t cheek = dimColor(255, 150, 130, 0.8f);
-    px(cx - 30, cy + 2, 8, 4, cheek);
-    px(cx + 22, cy + 2, 8, 4, cheek);
-
-    // Mouth: tiny flat line, occasionally a small open oval
-    if (sinf(animTime * 1.4f) > 0.86f) {
-        drawPixelEllipse(cx, cy + 5, 4, 3, rgb(150, 80, 60));
-    } else {
-        px(cx - 6, cy + 4, 12, 2, rgb(120, 80, 50));
+    for (int y = 0; y < MASCOT_H; y++) {
+        int screenY = y0 + y;
+        if (screenY < 0 || screenY >= H) continue;
+        for (int x = 0; x < MASCOT_W; x++) {
+            int idx = y * MASCOT_W + x;
+            uint8_t maskByte = pgm_read_byte(&mascotMask[idx >> 3]);
+            if (!(maskByte & (1 << (7 - (idx & 7))))) continue;
+            int screenX = x0 + x;
+            if (screenX < 0 || screenX >= W) continue;
+            buffer[screenY * W + screenX] =
+                pgm_read_word(&mascotBitmap[idx]);
+        }
     }
 
     // Soft glow base in the selected scene colour
-    canvas.drawFastHLine(cx - 34, cy + 64, 68, dimColor(r, g, b, 0.28f));
-    canvas.drawFastHLine(cx - 24, cy + 66, 48, dimColor(r, g, b, 0.16f));
+    int baseY = y0 + MASCOT_H + 3;
+    canvas.drawFastHLine(cx - 34, baseY, 68, dimColor(r, g, b, 0.28f));
+    canvas.drawFastHLine(cx - 24, baseY + 2, 48, dimColor(r, g, b, 0.16f));
 }
 
 // ==============================
@@ -487,7 +403,7 @@ void drawHomepage() {
     drawSparkle(206, 14, 2, dimColor(103, 240, 176, 0.9f));
 
     // Central mascot; orbit and glow follow the selected scene colour
-    drawMascot(120, 88);
+    drawMascot(120, 94);
 
     // Selected scene name
     int r, g, b;
