@@ -435,6 +435,7 @@ Button btnMinus = {KEY_MINUS, HIGH, 0, false};
 
 void selectScene(int delta) {
     selectedScene = (selectedScene + delta + SCENE_COUNT) % SCENE_COUNT;
+    mascotLoad(selectedScene);  // each scene has its own image
     Serial.print("Scene: ");
     Serial.println(sceneNames[selectedScene]);
 }
@@ -512,7 +513,7 @@ void setup() {
     initParticles();
 
     if (mascotStoreBegin()) {
-        mascotLoad();  // custom mascot if one was saved over BLE
+        mascotLoad(selectedScene);  // scene 0 image if saved
     }
     bleImageBegin();
 

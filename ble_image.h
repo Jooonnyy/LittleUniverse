@@ -7,11 +7,12 @@
 // BLE image transfer + remote control. See docs/BLE-PROTOCOL.md.
 //
 // Service characteristics:
-//   CMD    (write)  : 'B' begin / 'E' end / 'R' restore /
-//                     'C' set scene / 'M' toggle mirror
+//   CMD    (write)  : 'B' begin (slot = scene 0-8) / 'E' end /
+//                     'R' restore one slot / 'C' set scene /
+//                     'M' toggle mirror
 //   DATA   (write)  : u16 LE sequence + payload chunk
 //   STATUS (notify) : 'P' progress% / 'O' ok / 'X' error code /
-//                     'I' info (scene, mirror, custom mascot)
+//                     'I' info (scene, mirror, custom-slot mask)
 //
 // Callbacks run on the BLE task; anything touching LittleFS or the
 // mascot buffer is deferred to bleImageLoop() on the main task.
@@ -42,6 +43,9 @@ static uint16_t luExpectedSeq = 0;
 // Deferred actions for the main loop
 static volatile bool luPendingSave = false;
 static volatile bool luPendingRestore = false;
+static volatile uint8_t luRestoreSlot = 0;
+static volatile bool luPendingSceneLoad = false;
+static uint16_t luCustomMask = 0;  // cached; refreshed on main task
 static volatile int luPendingProgress = -1;
 static volatile int luPendingError = -1;
 
@@ -51,9 +55,10 @@ static void luNotify(const uint8_t *data, size_t len) {
 }
 
 static void luNotifyInfo() {
-    uint8_t msg[4] = {'I', (uint8_t)selectedScene,
+    uint8_t msg[5] = {'I', (uint8_t)selectedScene,
                       (uint8_t)(mirrorMode ? 1 : 0),
-                      (uint8_t)(customMascotActive ? 1 : 0)};
+                      (uint8_t)(luCustomMask & 0xFF),
+                      (uint8_t)(luCustomMask >> 8)};
     luNotify(msg, sizeof(msg));
 }
 
@@ -73,7 +78,7 @@ static void luOnCmd(BLECharacteristic &chr, const BLEConnInfo &conn) {
                             ((uint32_t)d[9] << 24);
             luExpectedCrc = d[10] | (d[11] << 8) | (d[12] << 16) |
                             ((uint32_t)d[13] << 24);
-            if (luSlot != 0) { luPendingError = 2; return; }  // mascot only for now
+            if (luSlot >= MASCOT_SLOTS) { luPendingError = 2; return; }
             if (luImgW <= 0 || luImgH <= 0 ||
                 luImgW > MASCOT_MAX_W || luImgH > MASCOT_MAX_H ||
                 luExpectedLen != mascotPayloadSize(luImgW, luImgH)) {
@@ -108,13 +113,15 @@ static void luOnCmd(BLECharacteristic &chr, const BLEConnInfo &conn) {
             }
             luPendingSave = true;
             break;
-        case 'R':  // Restore built-in mascot
+        case 'R':  // Restore one scene slot to the built-in mascot
+            luRestoreSlot = (len >= 2) ? d[1] : 0;
+            if (luRestoreSlot >= MASCOT_SLOTS) { luPendingError = 2; return; }
             luPendingRestore = true;
             break;
-        case 'C':  // Set scene
-            if (len >= 2 && d[1] < 9) {
+        case 'C':  // Set scene; image reload deferred to main loop
+            if (len >= 2 && d[1] < MASCOT_SLOTS) {
                 selectedScene = d[1];
-                luNotifyInfo();
+                luPendingSceneLoad = true;
             }
             break;
         case 'M':  // Toggle prism mirror
@@ -152,6 +159,7 @@ static void luOnData(BLECharacteristic &chr, const BLEConnInfo &conn) {
 }
 
 static void bleImageBegin() {
+    luCustomMask = mascotCustomMask();
     if (!BLE.begin("LittleUniverse")) {
         Serial.println("BLE init failed");
         return;
@@ -200,6 +208,11 @@ static void bleImageBegin() {
 // Call every loop iteration: handles deferred save/restore and
 // progress/error notifications on the main task.
 static void bleImageLoop() {
+    if (luPendingSceneLoad) {
+        luPendingSceneLoad = false;
+        mascotLoad(selectedScene);
+        luNotifyInfo();
+    }
     if (luPendingProgress >= 0) {
         uint8_t msg[2] = {'P', (uint8_t)luPendingProgress};
         luNotify(msg, sizeof(msg));
@@ -218,11 +231,13 @@ static void bleImageLoop() {
             uint8_t msg[2] = {'X', 9};  // CRC mismatch, old image kept
             luNotify(msg, sizeof(msg));
             Serial.println("BLE image CRC mismatch");
-        } else if (mascotSave(luImgW, luImgH, luRxBuffer, luExpectedLen)) {
+        } else if (mascotSave(luSlot, luImgW, luImgH, luRxBuffer, luExpectedLen)) {
+            luCustomMask = mascotCustomMask();
             uint8_t msg[1] = {'O'};
             luNotify(msg, sizeof(msg));
             luNotifyInfo();
-            Serial.println("BLE mascot saved");
+            Serial.print("BLE mascot saved to slot ");
+            Serial.println(luSlot);
         } else {
             uint8_t msg[2] = {'X', 10};  // save failed
             luNotify(msg, sizeof(msg));
@@ -231,10 +246,12 @@ static void bleImageLoop() {
     }
     if (luPendingRestore) {
         luPendingRestore = false;
-        mascotClear();
+        mascotClear(luRestoreSlot);
+        luCustomMask = mascotCustomMask();
         uint8_t msg[1] = {'O'};
         luNotify(msg, sizeof(msg));
         luNotifyInfo();
-        Serial.println("Built-in mascot restored");
+        Serial.print("Built-in mascot restored for slot ");
+        Serial.println(luRestoreSlot);
     }
 }

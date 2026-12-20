@@ -68,10 +68,12 @@
 </section>
 
 <section>
-  <h2>更换吉祥物</h2>
+  <h2>更换场景图片</h2>
   <p style="color:var(--muted);font-size:13px;margin-top:0">
-    选一张图（黑底抠图效果最好，黑色会变透明），自动裁剪成 100×128 发送并保存到设备，重启还在。
+    九个场景各有一张图，互不影响。先选要换的场景（带 ● 的是已换过自定义图），
+    再选一张图（黑底抠图效果最好，黑色会变透明），自动裁剪成 100×128 发送并保存到设备，重启还在。
   </p>
+  <div class="scenes" id="targetGrid" style="margin-bottom:12px"></div>
   <div class="row">
     <canvas id="preview" width="100" height="128"></canvas>
     <div>
@@ -98,6 +100,8 @@ const SCENES = ["AI精灵","星空","圣诞","海洋","音乐","相册","宠物"
 let cmdChar = null, dataChar = null, statusChar = null;
 let payload = null;
 let okWaiter = null;
+let targetScene = 0;
+let customMask = 0;
 
 const $ = id => document.getElementById(id);
 const log = msg => { $("log").textContent += msg + "\n"; };
@@ -112,6 +116,21 @@ SCENES.forEach((name, i) => {
   };
   sceneGrid.appendChild(b);
 });
+
+const targetGrid = $("targetGrid");
+SCENES.forEach((name, i) => {
+  const b = document.createElement("button");
+  b.textContent = name;
+  b.onclick = () => { targetScene = i; refreshTargetGrid(); };
+  targetGrid.appendChild(b);
+});
+function refreshTargetGrid() {
+  [...targetGrid.children].forEach((b, i) => {
+    b.textContent = SCENES[i] + ((customMask >> i) & 1 ? " ●" : "");
+    b.classList.toggle("active", i === targetScene);
+  });
+}
+refreshTargetGrid();
 
 function setConnected(on) {
   $("status").textContent = on ? "已连接 LittleUniverse" : "未连接";
@@ -161,7 +180,10 @@ function onStatus(event) {
   } else if (kind === "I") {
     [...sceneGrid.children].forEach((b, i) =>
       b.classList.toggle("active", i === v[1]));
-    log(`当前场景 ${SCENES[v[1]] || v[1]}，镜像 ${v[2] ? "开" : "关"}，自定义吉祥物 ${v[3] ? "是" : "否"}`);
+    customMask = (v[3] || 0) | ((v[4] || 0) << 8);
+    refreshTargetGrid();
+    const custom = SCENES.filter((_, i) => (customMask >> i) & 1);
+    log(`当前场景 ${SCENES[v[1]] || v[1]}，镜像 ${v[2] ? "开" : "关"}，已换图场景：${custom.length ? custom.join("、") : "无"}`);
   }
 }
 
@@ -170,8 +192,8 @@ $("mirrorBtn").onclick = async () => {
 };
 
 $("restoreBtn").onclick = async () => {
-  await cmdChar.writeValueWithResponse(new Uint8Array([0x52])); // 'R'
-  log("已请求恢复默认奶蛙");
+  await cmdChar.writeValueWithResponse(new Uint8Array([0x52, targetScene])); // 'R' + slot
+  log(`已请求恢复「${SCENES[targetScene]}」的默认奶蛙`);
 };
 
 // ---- image conversion: cover-crop to 100x128, RGB565 + mask ----
@@ -229,13 +251,13 @@ $("sendBtn").onclick = async () => {
   try {
     const begin = new DataView(new ArrayBuffer(14));
     begin.setUint8(0, 0x42);          // 'B'
-    begin.setUint8(1, 0);             // slot 0 = mascot
+    begin.setUint8(1, targetScene);   // slot = scene 0-8
     begin.setUint16(2, IMG_W, true);
     begin.setUint16(4, IMG_H, true);
     begin.setUint32(6, payload.length, true);
     begin.setUint32(10, crc32(payload), true);
     await cmdChar.writeValueWithResponse(begin.buffer);
-    log("开始发送…");
+    log(`开始发送到「${SCENES[targetScene]}」…`);
 
     let seq = 0;
     for (let off = 0; off < payload.length; off += CHUNK, seq++) {
@@ -254,7 +276,7 @@ $("sendBtn").onclick = async () => {
     await cmdChar.writeValueWithResponse(new Uint8Array([0x45])); // 'E'
     await done;
     $("progress").value = 100;
-    log("发送并保存成功，重启设备也还在");
+    log(`「${SCENES[targetScene]}」图片发送并保存成功，重启设备也还在`);
   } catch (e) {
     log("发送失败: " + e.message);
   } finally {
