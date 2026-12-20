@@ -26,7 +26,7 @@ ESP32-S3 全息棱镜桌面物件。240×240 ST7789 屏幕，像素风 UI，九�
 
 ## 工具链
 
-- Arduino IDE，框架 Arduino
+- Arduino IDE，框架 Arduino（ESP32 核心 4.0，BLE 使用新版 `<BLE.h>` 统一 API）
 - 库：Adafruit_GFX、Adafruit_ST7789
 - 全帧缓冲 `GFXcanvas16`，目标 30 FPS
 

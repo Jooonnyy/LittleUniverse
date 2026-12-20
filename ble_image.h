@@ -1,10 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
-#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLEUtils.h>
-#include <BLE2902.h>
+#include <BLE.h>  // Arduino-ESP32 core 4.0 unified BLE API
 #include "mascot_store.h"
 
 // BLE image transfer + remote control. See docs/BLE-PROTOCOL.md.
@@ -27,7 +24,7 @@
 extern int selectedScene;
 extern bool mirrorMode;
 
-static BLECharacteristic *luStatusChar = nullptr;
+static BLECharacteristic luStatusChar;
 static bool luConnected = false;
 
 // Transfer state
@@ -50,8 +47,7 @@ static volatile int luPendingError = -1;
 
 static void luNotify(const uint8_t *data, size_t len) {
     if (!luConnected || !luStatusChar) return;
-    luStatusChar->setValue((uint8_t *)data, len);
-    luStatusChar->notify();
+    luStatusChar.notify(data, len);
 }
 
 static void luNotifyInfo() {
@@ -61,144 +57,142 @@ static void luNotifyInfo() {
     luNotify(msg, sizeof(msg));
 }
 
-class LuServerCallbacks : public BLEServerCallbacks {
-    void onConnect(BLEServer *server) override {
-        luConnected = true;
-        Serial.println("BLE connected");
-    }
-    void onDisconnect(BLEServer *server) override {
-        luConnected = false;
-        luReceiving = false;
-        Serial.println("BLE disconnected, advertising again");
-        BLEDevice::startAdvertising();
-    }
-};
+static void luOnCmd(BLECharacteristic &chr, const BLEConnInfo &conn) {
+    (void)conn;
+    size_t len = 0;
+    const uint8_t *d = chr.getValue(&len);
+    if (!d || len < 1) return;
 
-class LuCmdCallbacks : public BLECharacteristicCallbacks {
-    void onWrite(BLECharacteristic *chr) override {
-        String value = chr->getValue();
-        if (value.length() < 1) return;
-        const uint8_t *d = (const uint8_t *)value.c_str();
-
-        switch (d[0]) {
-            case 'B': {  // Begin: slot, w u16, h u16, total u32, crc u32
-                if (value.length() < 14) { luPendingError = 1; return; }
-                luSlot = d[1];
-                luImgW = d[2] | (d[3] << 8);
-                luImgH = d[4] | (d[5] << 8);
-                luExpectedLen = d[6] | (d[7] << 8) | (d[8] << 16) |
-                                ((uint32_t)d[9] << 24);
-                luExpectedCrc = d[10] | (d[11] << 8) | (d[12] << 16) |
-                                ((uint32_t)d[13] << 24);
-                if (luSlot != 0) { luPendingError = 2; return; }  // mascot only for now
-                if (luImgW <= 0 || luImgH <= 0 ||
-                    luImgW > MASCOT_MAX_W || luImgH > MASCOT_MAX_H ||
-                    luExpectedLen != mascotPayloadSize(luImgW, luImgH)) {
-                    luPendingError = 3;
-                    return;
-                }
-                if (!luRxBuffer) {
-                    luRxCapacity = mascotPayloadSize(MASCOT_MAX_W, MASCOT_MAX_H);
-                    luRxBuffer = (uint8_t *)ps_malloc(luRxCapacity);
-                    if (!luRxBuffer) luRxBuffer = (uint8_t *)malloc(luRxCapacity);
-                    if (!luRxBuffer) { luPendingError = 4; return; }
-                }
-                luReceivedLen = 0;
-                luExpectedSeq = 0;
-                luReceiving = true;
-                luPendingProgress = 0;
-                Serial.print("BLE image begin: ");
-                Serial.print(luImgW);
-                Serial.print("x");
-                Serial.print(luImgH);
-                Serial.print(", ");
-                Serial.print(luExpectedLen);
-                Serial.println(" bytes");
-                break;
+    switch (d[0]) {
+        case 'B': {  // Begin: slot, w u16, h u16, total u32, crc u32
+            if (len < 14) { luPendingError = 1; return; }
+            luSlot = d[1];
+            luImgW = d[2] | (d[3] << 8);
+            luImgH = d[4] | (d[5] << 8);
+            luExpectedLen = d[6] | (d[7] << 8) | (d[8] << 16) |
+                            ((uint32_t)d[9] << 24);
+            luExpectedCrc = d[10] | (d[11] << 8) | (d[12] << 16) |
+                            ((uint32_t)d[13] << 24);
+            if (luSlot != 0) { luPendingError = 2; return; }  // mascot only for now
+            if (luImgW <= 0 || luImgH <= 0 ||
+                luImgW > MASCOT_MAX_W || luImgH > MASCOT_MAX_H ||
+                luExpectedLen != mascotPayloadSize(luImgW, luImgH)) {
+                luPendingError = 3;
+                return;
             }
-            case 'E':  // End: verify + save on the main loop
-                if (!luReceiving) { luPendingError = 5; return; }
-                luReceiving = false;
-                if (luReceivedLen != luExpectedLen) {
-                    luPendingError = 6;
-                    return;
-                }
-                luPendingSave = true;
-                break;
-            case 'R':  // Restore built-in mascot
-                luPendingRestore = true;
-                break;
-            case 'C':  // Set scene
-                if (value.length() >= 2 && d[1] < 9) {
-                    selectedScene = d[1];
-                    luNotifyInfo();
-                }
-                break;
-            case 'M':  // Toggle prism mirror
-                mirrorMode = !mirrorMode;
+            if (!luRxBuffer) {
+                luRxCapacity = mascotPayloadSize(MASCOT_MAX_W, MASCOT_MAX_H);
+                luRxBuffer = (uint8_t *)ps_malloc(luRxCapacity);
+                if (!luRxBuffer) luRxBuffer = (uint8_t *)malloc(luRxCapacity);
+                if (!luRxBuffer) { luPendingError = 4; return; }
+            }
+            luReceivedLen = 0;
+            luExpectedSeq = 0;
+            luReceiving = true;
+            luPendingProgress = 0;
+            Serial.print("BLE image begin: ");
+            Serial.print(luImgW);
+            Serial.print("x");
+            Serial.print(luImgH);
+            Serial.print(", ");
+            Serial.print(luExpectedLen);
+            Serial.println(" bytes");
+            break;
+        }
+        case 'E':  // End: verify + save on the main loop
+            if (!luReceiving) { luPendingError = 5; return; }
+            luReceiving = false;
+            if (luReceivedLen != luExpectedLen) {
+                luPendingError = 6;
+                return;
+            }
+            luPendingSave = true;
+            break;
+        case 'R':  // Restore built-in mascot
+            luPendingRestore = true;
+            break;
+        case 'C':  // Set scene
+            if (len >= 2 && d[1] < 9) {
+                selectedScene = d[1];
                 luNotifyInfo();
-                break;
-            default:
-                luPendingError = 1;
-                break;
-        }
+            }
+            break;
+        case 'M':  // Toggle prism mirror
+            mirrorMode = !mirrorMode;
+            luNotifyInfo();
+            break;
+        default:
+            luPendingError = 1;
+            break;
     }
-};
+}
 
-class LuDataCallbacks : public BLECharacteristicCallbacks {
-    void onWrite(BLECharacteristic *chr) override {
-        if (!luReceiving || !luRxBuffer) return;
-        String value = chr->getValue();
-        if (value.length() < 3) return;
-        const uint8_t *d = (const uint8_t *)value.c_str();
-        uint16_t seq = d[0] | (d[1] << 8);
-        if (seq != luExpectedSeq) {
-            luPendingError = 7;  // out-of-order chunk
-            luReceiving = false;
-            return;
-        }
-        size_t chunkLen = value.length() - 2;
-        if (luReceivedLen + chunkLen > luExpectedLen) {
-            luPendingError = 8;
-            luReceiving = false;
-            return;
-        }
-        memcpy(luRxBuffer + luReceivedLen, d + 2, chunkLen);
-        luReceivedLen += chunkLen;
-        luExpectedSeq++;
-        luPendingProgress =
-            (int)(luReceivedLen * 100 / luExpectedLen);
+static void luOnData(BLECharacteristic &chr, const BLEConnInfo &conn) {
+    (void)conn;
+    if (!luReceiving || !luRxBuffer) return;
+    size_t len = 0;
+    const uint8_t *d = chr.getValue(&len);
+    if (!d || len < 3) return;
+    uint16_t seq = d[0] | (d[1] << 8);
+    if (seq != luExpectedSeq) {
+        luPendingError = 7;  // out-of-order chunk
+        luReceiving = false;
+        return;
     }
-};
+    size_t chunkLen = len - 2;
+    if (luReceivedLen + chunkLen > luExpectedLen) {
+        luPendingError = 8;
+        luReceiving = false;
+        return;
+    }
+    memcpy(luRxBuffer + luReceivedLen, d + 2, chunkLen);
+    luReceivedLen += chunkLen;
+    luExpectedSeq++;
+    luPendingProgress = (int)(luReceivedLen * 100 / luExpectedLen);
+}
 
 static void bleImageBegin() {
-    BLEDevice::init("LittleUniverse");
-    BLEDevice::setMTU(247);
+    if (!BLE.begin("LittleUniverse")) {
+        Serial.println("BLE init failed");
+        return;
+    }
+    BLE.setMTU(247);
 
-    BLEServer *server = BLEDevice::createServer();
-    server->setCallbacks(new LuServerCallbacks());
+    BLEServer server = BLE.createServer();
+    server.onConnect([](BLEServer &srv, const BLEConnInfo &conn) {
+        (void)srv; (void)conn;
+        luConnected = true;
+        Serial.println("BLE connected");
+    });
+    server.onDisconnect([](BLEServer &srv, const BLEConnInfo &conn, uint8_t reason) {
+        (void)srv; (void)conn; (void)reason;
+        luConnected = false;
+        luReceiving = false;
+        Serial.println("BLE disconnected");
+        // Advertising restarts automatically (advertiseOnDisconnect).
+    });
 
-    BLEService *service = server->createService(LU_SERVICE_UUID);
+    BLEService service = server.createService(BLEUUID(LU_SERVICE_UUID));
 
-    BLECharacteristic *cmdChar = service->createCharacteristic(
-        LU_CMD_UUID, BLECharacteristic::PROPERTY_WRITE);
-    cmdChar->setCallbacks(new LuCmdCallbacks());
+    BLECharacteristic cmdChar = service.createCharacteristic(
+        BLEUUID(LU_CMD_UUID), BLEProperty::Write, BLEPermission::WriteOpen);
+    cmdChar.onWrite(luOnCmd);
 
-    BLECharacteristic *dataChar = service->createCharacteristic(
-        LU_DATA_UUID, BLECharacteristic::PROPERTY_WRITE);
-    dataChar->setCallbacks(new LuDataCallbacks());
+    BLECharacteristic dataChar = service.createCharacteristic(
+        BLEUUID(LU_DATA_UUID), BLEProperty::Write, BLEPermission::WriteOpen);
+    dataChar.onWrite(luOnData);
 
-    luStatusChar = service->createCharacteristic(
-        LU_STATUS_UUID,
-        BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
-    luStatusChar->addDescriptor(new BLE2902());
+    luStatusChar = service.createCharacteristic(
+        BLEUUID(LU_STATUS_UUID),
+        BLEProperty::Read | BLEProperty::Notify,
+        BLEPermission::ReadOpen);
 
-    service->start();
+    server.start();
 
-    BLEAdvertising *advertising = BLEDevice::getAdvertising();
-    advertising->addServiceUUID(LU_SERVICE_UUID);
-    advertising->setScanResponse(true);
-    BLEDevice::startAdvertising();
+    BLEAdvertising advertising = BLE.getAdvertising();
+    advertising.addServiceUUID(BLEUUID(LU_SERVICE_UUID));
+    advertising.setScanResponse(true);
+    advertising.start();
 
     Serial.println("BLE advertising as LittleUniverse");
 }
