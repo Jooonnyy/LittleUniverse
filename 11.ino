@@ -3,6 +3,7 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
 #include <math.h>
+#include "buttons.h"
 
 // Little Universe - Pixel Dream
 // Homepage V1.0
@@ -480,13 +481,6 @@ void drawHomepage() {
 // Buttons
 // ==============================
 
-struct Button {
-    uint8_t pin;
-    bool prev;
-    unsigned long pressedAt;
-    bool longFired;
-};
-
 Button btnPlus  = {KEY_PLUS,  HIGH, 0, false};
 Button btnMinus = {KEY_MINUS, HIGH, 0, false};
 
@@ -494,28 +488,6 @@ void selectScene(int delta) {
     selectedScene = (selectedScene + delta + SCENE_COUNT) % SCENE_COUNT;
     Serial.print("Scene: ");
     Serial.println(sceneNames[selectedScene]);
-}
-
-// Returns: 0 nothing, 1 short press (on release), 2 long press (while held)
-int updateButton(Button &btn, unsigned long now) {
-    bool level = digitalRead(btn.pin);
-    int event = 0;
-
-    if (btn.prev == HIGH && level == LOW) {
-        btn.pressedAt = now;
-        btn.longFired = false;
-    } else if (level == LOW && !btn.longFired &&
-               now - btn.pressedAt > 800) {
-        btn.longFired = true;
-        event = 2;
-    } else if (btn.prev == LOW && level == HIGH) {
-        if (!btn.longFired && now - btn.pressedAt > 30) {
-            event = 1;
-        }
-    }
-
-    btn.prev = level;
-    return event;
 }
 
 void updateButtons() {
