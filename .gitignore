@@ -1,0 +1,8 @@
+﻿build/
+.pio/
+managed_components/
+sdkconfig.old
+.vscode/
+__pycache__/
+*.pyc
+*.log
